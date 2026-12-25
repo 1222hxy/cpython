@@ -59,12 +59,14 @@ to a backup file and standard output is directed to the input file.
 This makes it possible to write a filter that rewrites its input file
 in place.  If the keyword argument backup=".<some extension>" is also
 given, it specifies the extension for the backup file, and the backup
-file remains around; by default, the extension is ".bak" and it is
-deleted when the output file is closed.  In-place filtering is
-disabled when standard input is read.  XXX The current implementation
-does not work for MS-DOS 8+3 filesystems.
+file is kept.  By default, the backup file is deleted when the output
+file is closed.  If appending ".bak" would make the default backup
+name too long, a temporary name in the same directory is used instead.
+In-place filtering is disabled when standard input is read.  XXX The
+current implementation does not work for MS-DOS 8+3 filesystems.
 """
 
+import errno
 import io
 import sys, os
 from types import GenericAlias
@@ -300,6 +302,38 @@ class FileInput:
             self.nextfile()
             # repeat with next file
 
+    def _make_backup(self):
+        filename = os.fspath(self._filename)
+        backup = filename + (self._backup or ".bak")
+        # Only replace an existing backup once there is a file to back up.
+        # It can be the only copy of the data after an earlier failure.
+        try:
+            os.replace(filename, backup)
+            return backup
+        except OSError as exc:
+            if self._backup:
+                raise
+            # Windows may report ERROR_INVALID_NAME (123) or
+            # ERROR_FILENAME_EXCED_RANGE (206). Only retry for a valid input.
+            if exc.errno != errno.ENAMETOOLONG and not (
+                getattr(exc, 'winerror', None) in (123, 206)
+                and os.path.lexists(filename)
+            ):
+                raise
+
+        # Reserve a shorter name on the same filesystem. Close the file
+        # before replacing it so that this also works on Windows.
+        import tempfile
+        directory = os.path.realpath(os.path.dirname(filename) or os.curdir)
+        fd, backup = tempfile.mkstemp(dir=directory, prefix="fi", suffix=".bak")
+        try:
+            os.close(fd)
+            os.replace(filename, backup)
+        except OSError:
+            os.unlink(backup)
+            raise
+        return backup
+
     def _readline(self):
         if not self._files:
             if 'b' in self._mode:
@@ -329,12 +363,7 @@ class FileInput:
             self._isstdin = True
         else:
             if self._inplace:
-                self._backupfilename = (
-                    os.fspath(self._filename) + (self._backup or ".bak"))
-                # The next few lines may raise OSError.  An existing backup
-                # file is only replaced once there is a file to back up: it
-                # can be the only copy of the data after an earlier failure.
-                os.replace(self._filename, self._backupfilename)
+                self._backupfilename = self._make_backup()
                 self._file = open(self._backupfilename, self._mode,
                                   encoding=encoding, errors=self._errors)
                 # The file has just been moved away, so nothing should exist

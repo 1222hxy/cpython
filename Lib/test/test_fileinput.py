@@ -2,6 +2,7 @@
 Tests for fileinput module.
 Nick Mathewson
 '''
+import errno
 import io
 import os
 import sys
@@ -334,6 +335,67 @@ class FileInputTests(BaseTests, unittest.TestCase):
             print("New line \x88")
         with open(temp_file, 'rb') as f:
             self.assertEqual(f.read().rstrip(b'\r\n'), b'New line ?')
+
+    def check_inplace_long_filename(self, error):
+        # The input name fits, but adding ".bak" exceeds the filesystem limit.
+        with os_helper.temp_dir() as directory:
+            filename = os.path.join(directory, 'input')
+            with open(filename, 'w', encoding="utf-8") as f:
+                f.write('original')
+            orig_replace = os.replace
+
+            def replace(src, dst):
+                if dst == filename + '.bak':
+                    raise error
+                parent = os.path.dirname(dst)
+                self.assertTrue(os.path.samefile(parent, directory))
+                orig_replace(src, dst)
+
+            with mock.patch('os.replace', replace):
+                with FileInput(filename, inplace=True, encoding="utf-8") as fi:
+                    self.assertEqual(fi.readline(), 'original')
+                    print('updated', end='')
+            with open(filename, encoding="utf-8") as f:
+                self.assertEqual(f.read(), 'updated')
+            self.assertEqual(os.listdir(directory), ['input'])
+
+    def test_inplace_long_filename(self):
+        self.check_inplace_long_filename(
+            OSError(errno.ENAMETOOLONG, 'name too long'))
+        for code in (123, 206):
+            with self.subTest(winerror=code):
+                error = OSError('name too long')
+                error.winerror = code
+                self.check_inplace_long_filename(error)
+
+    def test_inplace_long_explicit_backup(self):
+        filename = self.writeTmp('original')
+        error = OSError(errno.ENAMETOOLONG, 'name too long')
+        with mock.patch('os.replace', side_effect=error) as replace:
+            with self.assertRaises(OSError) as cm:
+                with FileInput(filename, inplace=True, backup='.bak',
+                               encoding="utf-8") as fi:
+                    fi.readline()
+            self.assertIs(cm.exception, error)
+            replace.assert_called_once_with(filename, filename + '.bak')
+
+    def test_inplace_long_filename_replace_fails(self):
+        with os_helper.temp_dir() as directory:
+            filename = os.path.join(directory, 'input')
+            with open(filename, 'w', encoding="utf-8") as f:
+                f.write('original')
+            errors = [
+                OSError(errno.ENAMETOOLONG, 'name too long'),
+                PermissionError(),
+            ]
+            with mock.patch('os.replace', side_effect=errors):
+                with self.assertRaises(PermissionError):
+                    with FileInput(filename, inplace=True,
+                                   encoding="utf-8") as fi:
+                        fi.readline()
+            self.assertEqual(os.listdir(directory), ['input'])
+            with open(filename, encoding="utf-8") as f:
+                self.assertEqual(f.read(), 'original')
 
     def check_inplace_name_taken(self, take_name):
         # Something else gets the name of the file after it has been moved

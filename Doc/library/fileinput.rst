@@ -185,8 +185,10 @@ file is moved to a backup file and standard output is directed to the input file
 replaced silently).  This makes it possible to write a filter that rewrites its
 input file in place.  If the *backup* parameter is given (typically as
 ``backup='.<some extension>'``), it specifies the extension for the backup file,
-and the backup file remains around; by default, the extension is ``'.bak'`` and
-it is deleted when the output file is closed.  In-place filtering is disabled
+and the backup file is kept.  By default, the extension is ``'.bak'`` and the
+backup file is deleted when the output file is closed.  If appending
+``'.bak'`` would make the default backup name too long, a temporary name
+in the same directory is used instead.  In-place filtering is disabled
 when standard input is read.
 
 The output file is created exclusively: if something else creates a file or
@@ -198,6 +200,7 @@ that other, untrusted users can modify is not supported.
 .. versionchanged:: 3.16
    The output file is now created exclusively, and the backup file is no
    longer deleted if the output file cannot be created.
+   A temporary name is used if the default backup name is too long.
 
 
 The two following opening hooks are provided by this module:
