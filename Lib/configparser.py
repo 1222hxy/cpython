@@ -19,7 +19,7 @@ ConfigParser -- responsible for parsing a list of
              inline_comment_prefixes=None, strict=True,
              empty_lines_in_values=True, default_section='DEFAULT',
              interpolation=<unset>, converters=<unset>,
-             allow_unnamed_section=False):
+             allow_unnamed_section=False, atomic_reads=False):
         Create the parser. When `defaults` is given, it is initialized into the
         dictionary or intrinsic defaults. The keys must be strings, the values
         must be appropriate for %()s string interpolation.
@@ -71,6 +71,10 @@ ConfigParser -- responsible for parsing a list of
         When `allow_unnamed_section` is True (default: False), options
         without section are accepted: the section for these is
         ``configparser.UNNAMED_SECTION``.
+
+        When `atomic_reads` is True (default: False), read(), read_file()
+        and read_string() apply changes only after successfully parsing
+        each file or string.
 
     sections()
         Return all the configuration section names, sans DEFAULT.
@@ -621,7 +625,9 @@ class _ReadState:
     indent_level: int = 0
     errors: list[ParsingError]
 
-    def __init__(self):
+    def __init__(self, sections, defaults):
+        self.sections = sections
+        self.defaults = defaults
         self.elements_added = set()
         self.errors = []
 
@@ -731,6 +737,7 @@ class RawConfigParser(MutableMapping):
         interpolation=_UNSET,
         converters=_UNSET,
         allow_unnamed_section=False,
+        atomic_reads=False,
     ):
 
         self._dict = dict_type
@@ -770,6 +777,7 @@ class RawConfigParser(MutableMapping):
         if defaults:
             self._read_defaults(defaults)
         self._allow_unnamed_section = allow_unnamed_section
+        self._atomic_reads = atomic_reads
 
     def defaults(self):
         return self._defaults
@@ -1171,14 +1179,28 @@ class RawConfigParser(MutableMapping):
         section names. Please note that comments get stripped off when reading
         configuration files.
         """
-        try:
-            ParsingError._raise_all(self._read_inner(fp, fpname))
-        finally:
-            self._join_multiline_values()
+        if not self._atomic_reads:
+            st = _ReadState(self._sections, self._defaults)
+            try:
+                self._read_inner(st, fp, fpname)
+            finally:
+                self._join_multiline_values(st)
+            return
 
-    def _read_inner(self, fp, fpname):
-        st = _ReadState()
+        # Stage just this source. Keep existing section proxies and the
+        # dictionary returned by defaults() alive when merging the result.
+        st = _ReadState(self._dict(), self._dict())
+        self._read_inner(st, fp, fpname)
+        self._join_multiline_values(st)
+        self._defaults.update(st.defaults)
+        for section, options in st.sections.items():
+            if section in self._sections:
+                self._sections[section].update(options)
+            else:
+                self._sections[section] = options
+                self._proxies[section] = SectionProxy(self, section)
 
+    def _read_inner(self, st, fp, fpname):
         for st.lineno, line in enumerate(map(self._comments.wrap, fp), start=1):
             if not line.clean:
                 if self._empty_lines_in_values:
@@ -1204,7 +1226,7 @@ class RawConfigParser(MutableMapping):
 
             self._handle_rest(st, line, fpname)
 
-        return st.errors
+        ParsingError._raise_all(st.errors)
 
     def _handle_continuation_line(self, st, line, fpname):
         # continuation line?
@@ -1237,17 +1259,18 @@ class RawConfigParser(MutableMapping):
 
     def _handle_header(self, st, sectname, fpname):
         st.sectname = sectname
-        if st.sectname in self._sections:
+        if st.sectname in st.sections:
             if self._strict and st.sectname in st.elements_added:
                 raise DuplicateSectionError(st.sectname, fpname, st.lineno)
-            st.cursect = self._sections[st.sectname]
+            st.cursect = st.sections[st.sectname]
             st.elements_added.add(st.sectname)
         elif st.sectname == self.default_section:
-            st.cursect = self._defaults
+            st.cursect = st.defaults
         else:
             st.cursect = self._dict()
-            self._sections[st.sectname] = st.cursect
-            self._proxies[st.sectname] = SectionProxy(self, st.sectname)
+            st.sections[st.sectname] = st.cursect
+            if not self._atomic_reads:
+                self._proxies[st.sectname] = SectionProxy(self, st.sectname)
             st.elements_added.add(st.sectname)
         # So sections can't start with a continuation line
         st.optname = None
@@ -1281,9 +1304,9 @@ class RawConfigParser(MutableMapping):
             # valueless option handling
             st.cursect[st.optname] = None
 
-    def _join_multiline_values(self):
-        defaults = self.default_section, self._defaults
-        all_sections = itertools.chain((defaults,), self._sections.items())
+    def _join_multiline_values(self, st):
+        defaults = self.default_section, st.defaults
+        all_sections = itertools.chain((defaults,), st.sections.items())
         for section, options in all_sections:
             for name, val in options.items():
                 if isinstance(val, list):

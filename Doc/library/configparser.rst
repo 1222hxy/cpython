@@ -946,7 +946,7 @@ ConfigParser Objects
                         empty_lines_in_values=True, \
                         default_section=configparser.DEFAULTSECT, \
                         interpolation=BasicInterpolation(), converters={}, \
-                        allow_unnamed_section=False)
+                        allow_unnamed_section=False, atomic_reads=False)
 
    The main configuration parser.  When *defaults* is given, it is initialized
    into the dictionary of intrinsic defaults.  When *dict_type* is given, it
@@ -997,6 +997,13 @@ ConfigParser Objects
    When *allow_unnamed_section* is ``True`` (default: ``False``),
    the first section name can be omitted. See the
    `"Unnamed Sections" section <#unnamed-sections>`_.
+
+   When *atomic_reads* is ``True``, :meth:`read`, :meth:`read_file` and
+   :meth:`read_string` apply changes only after successfully parsing each
+   file or string.  If parsing fails, the exception is still raised and
+   changes from earlier files are preserved.  By default, values from
+   a partially parsed source may remain in the parser after an error.
+   This option does not affect :meth:`read_dict`.
 
    It is possible to read several configurations into a single
    :class:`ConfigParser`, where the most recently added configuration has the
@@ -1049,6 +1056,9 @@ ConfigParser Objects
 
    .. versionchanged:: 3.13
       The *allow_unnamed_section* argument was added.
+
+   .. versionchanged:: 3.16
+      Added the *atomic_reads* parameter.
 
    .. method:: defaults()
 
@@ -1312,7 +1322,7 @@ RawConfigParser Objects
                            empty_lines_in_values=True, \
                            default_section=configparser.DEFAULTSECT, \
                            interpolation=BasicInterpolation(), converters={}, \
-                           allow_unnamed_section=False)
+                           allow_unnamed_section=False, atomic_reads=False)
 
    Legacy variant of the :class:`ConfigParser`.  It has interpolation
    disabled by default and allows for non-string section names, option
@@ -1333,6 +1343,9 @@ RawConfigParser Objects
 
    .. versionchanged:: 3.13
       The *allow_unnamed_section* argument was added.
+
+   .. versionchanged:: 3.16
+      Added the *atomic_reads* parameter.
 
    .. note::
       Consider using :class:`ConfigParser` instead which checks types of

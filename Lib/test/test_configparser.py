@@ -1693,6 +1693,49 @@ def readline_generator(f):
 
 
 class ReadFileTestCase(unittest.TestCase):
+    def test_atomic_read_string(self):
+        parser = configparser.ConfigParser(atomic_reads=True)
+        parser.read_string('[DEFAULT]\ncolor=blue\n[app]\nmode=prod\n')
+        section = parser['app']
+        defaults = parser.defaults()
+        with self.assertRaises(configparser.ParsingError) as cm:
+            parser.read_string(
+                '[DEFAULT]\ncolor=red\n[app]\nmode=dev\nbad line\n'
+                'workers=1\n[new]\nx=1\nanother bad line\n'
+            )
+        self.assertEqual([n for n, line in cm.exception.errors], [5, 9])
+        self.assertEqual(parser.sections(), ['app'])
+        self.assertEqual(dict(section), {'color': 'blue', 'mode': 'prod'})
+        self.assertEqual(defaults, {'color': 'blue'})
+        parser.read_string(
+            '[DEFAULT]\ncolor=green\n[app]\nmessage=one\n  two\n'
+        )
+        self.assertIs(parser['app'], section)
+        self.assertIs(parser.defaults(), defaults)
+        self.assertEqual(dict(section), {
+            'color': 'green', 'mode': 'prod', 'message': 'one\ntwo',
+        })
+
+    def test_atomic_read_file(self):
+        parser = configparser.ConfigParser(atomic_reads=True)
+        with self.assertRaises(configparser.DuplicateOptionError):
+            parser.read_file(iter(['[s]\n', 'x=1\n', 'x=2\n']))
+        self.assertEqual(parser.sections(), [])
+
+    def test_atomic_read_multiple_files(self):
+        parser = configparser.ConfigParser(atomic_reads=True)
+        with os_helper.temp_dir() as directory:
+            first = os.path.join(directory, 'first.ini')
+            second = os.path.join(directory, 'second.ini')
+            with open(first, 'w', encoding='utf-8') as f:
+                f.write('[s]\nx=1\n')
+            with open(second, 'w', encoding='utf-8') as f:
+                f.write('[s]\nx=2\nbad line\n')
+            with self.assertRaises(configparser.ParsingError) as cm:
+                parser.read([first, second], encoding='utf-8')
+        self.assertEqual(cm.exception.source, second)
+        self.assertEqual(parser['s']['x'], '1')
+
     def test_file(self):
         file_paths = [support.findfile("cfgparser.1", subdir="configdata")]
         try:

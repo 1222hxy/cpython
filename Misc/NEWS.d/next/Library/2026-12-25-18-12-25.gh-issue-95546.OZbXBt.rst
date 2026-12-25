@@ -1,0 +1,3 @@
+Add the *atomic_reads* parameter to :class:`configparser.ConfigParser` and
+:class:`configparser.RawConfigParser` to prevent a file or string with
+parsing errors from partially updating the configuration.
